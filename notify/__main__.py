@@ -298,6 +298,11 @@ def process_user_window(
                     top_person_ids=top_person_ids, test_mode=test_mode,
                     logger=logger, click_base=click_base, dry_run=dry_run, policy=policy,
                 )
+                if not notification:
+                    logger.warning(
+                        f"  [{name}] {selected_special} produced no content, "
+                        f"falling back to a regular event"
+                    )
 
         # Layer 2: Regular events (memory/person/album/context)
         if not notification:
