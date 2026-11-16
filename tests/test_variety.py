@@ -59,11 +59,8 @@ def test_then_and_now_rotates_people_and_then_years(monkeypatch):
         "p2": [2019, 2025],
     }
 
-    def fake_assets(url, key, pid, taken_after=None, taken_before=None):
-        items = [{"id": f"{pid}-{y}", "type": "IMAGE", "localDateTime": f"{y}-06-10T10:00:00"} for y in library[pid]]
-        if taken_after and taken_before:
-            items = [a for a in items if taken_after[:10] <= a["localDateTime"][:10] <= taken_before[:10]]
-        return items
+    def fake_assets(url, key, pid):
+        return [{"id": f"{pid}-{y}", "type": "IMAGE", "localDateTime": f"{y}-06-10T10:00:00"} for y in library[pid]]
 
     monkeypatch.setattr(tan, "fetch_person_assets", fake_assets)
     monkeypatch.setattr(tan, "fetch_asset_details", lambda u, k, a: {})

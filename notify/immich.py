@@ -294,25 +294,9 @@ def search_metadata_all(
     return all_items
 
 
-def fetch_person_assets(
-    immich_url: str,
-    api_key: str,
-    person_id: str,
-    timeout: int = 30,
-    size: int = 1000,
-    taken_after: str = None,
-    taken_before: str = None,
-) -> list:
-    """Fetch assets for a specific person (follows pagination).
-
-    taken_after / taken_before (ISO 8601) narrow the search to a date window.
-    """
-    payload = {"personIds": [person_id]}
-    if taken_after:
-        payload["takenAfter"] = taken_after
-    if taken_before:
-        payload["takenBefore"] = taken_before
-    return search_metadata_all(immich_url, api_key, payload, timeout=timeout, page_size=size)
+def fetch_person_assets(immich_url: str, api_key: str, person_id: str, timeout: int = 30, size: int = 1000) -> list:
+    """Fetch all assets for a specific person (follows pagination)."""
+    return search_metadata_all(immich_url, api_key, {"personIds": [person_id]}, timeout=timeout, page_size=size)
 
 
 def count_person_assets(immich_url: str, api_key: str, person_id: str, timeout: int = 10) -> int:
