@@ -301,9 +301,9 @@ def process_user_window(
 
         # Layer 2: Regular events (memory/person/album/context)
         if not notification:
-            # At most one themed memory a day: each one creates a lane in Immich
+            # At most one themed memory a day: each one creates a lane in Immich (test runs create none)
             context_ready = bool(normalize_themes(settings.get("context_themes"))) and (
-                target_date.isoformat() not in get_context_last_used(state, name).values()
+                test_mode or target_date.isoformat() not in get_context_last_used(state, name).values()
             )
             eligible = [e for e in window_events
                         if e in REGULAR_EVENTS
@@ -543,6 +543,7 @@ def _execute_event(
                 last_tried=get_context_last_tried(state, name),
                 skipped=skipped,
                 upload=upload,
+                click_base=click_base,
                 policy=policy,
             )
         except Exception as e:

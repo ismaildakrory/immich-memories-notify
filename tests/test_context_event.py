@@ -195,3 +195,11 @@ def test_a_single_string_of_themes_still_enables_the_event(harness):
     assert len(calls["context"]) == 1
     run(themes="   ")
     assert len(calls["context"]) == 1 and calls["fallback"] == 1
+
+
+def test_test_mode_can_send_a_themed_memory_after_a_real_one_today(harness):
+    run, calls = harness
+    state = {"users": {"Tester": {"context_last_used": {"snow": "2026-11-26"}}}}
+    run(state, test_mode=True)
+    assert len(calls["context"]) == 1 and calls["context"][0]["upload"] is False
+    assert "lanes" not in state["users"]["Tester"]  # a test never creates or tracks a lane

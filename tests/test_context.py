@@ -366,3 +366,19 @@ def test_a_broken_entry_does_not_stop_the_other_lanes_being_cleaned_up(fake_requ
     assert cleanup_lanes(URL, "k", state, "U", 7, date(2026, 11, 26), logger) == 1
     assert deletes(fake_requests) == ["old"]
     assert state["users"]["U"]["lanes"] == []
+
+
+def test_web_links_open_the_lane_too(fake_requests, logger):
+    from notify.utils import build_click_url
+    route_search(fake_requests, {"sunset": [asset(i, 2015 + i) for i in range(5)]})
+    route_create(fake_requests)
+    result = prepare(logger, click_base="https://photos.example/")
+    assert result["click_url"] == "https://photos.example/memories/lane1"
+    assert build_click_url(result, "https://photos.example", mode="web") == "https://photos.example/memories/lane1"
+    assert build_click_url(result, "https://photos.example", mode="app") == "immich://memory?id=lane1"
+
+
+def test_without_a_lane_web_links_open_the_cover_photo(fake_requests, logger):
+    route_search(fake_requests, {"sunset": [asset(i, 2015 + i) for i in range(5)]})
+    result = prepare(logger, click_base="https://photos.example", upload=False)
+    assert "click_url" not in result

@@ -107,6 +107,7 @@ def prepare_context_notification(
     skipped: list = None,
     upload: bool = True,
     now: datetime = None,
+    click_base: str = "",
     policy=None,
 ) -> Optional[dict]:
     """Prepare a notification for the next context theme that has enough photos.
@@ -209,6 +210,9 @@ def prepare_context_notification(
         }
         if lane_id:
             result["app_click_url"] = f"immich://memory?id={lane_id}"
+            if click_base:
+                # Web links (Apprise, click_links: web) open the lane too: Immich web 3.3+ has /memories/{id}
+                result["click_url"] = f"{click_base.rstrip('/')}/memories/{lane_id}"
         return result
 
     if logger:
