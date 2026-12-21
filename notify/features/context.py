@@ -30,10 +30,29 @@ def _is_timeline(asset: dict) -> bool:
     return asset.get("visibility", "timeline") == "timeline"
 
 
-def order_themes(themes: list, last_used: dict) -> list:
-    """Themes to try, least recently used first (never used first), random among equals."""
+def normalize_themes(value) -> list:
+    """The configured themes as a clean list: a single string is one theme, blanks and repeats are dropped."""
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, (list, tuple)):
+        return []
+    themes = []
+    for theme in value:
+        theme = theme.strip() if isinstance(theme, str) else ""
+        if theme and theme not in themes:
+            themes.append(theme)
+    return themes
+
+
+def order_themes(themes: list, last_used: dict, last_tried: dict = None) -> list:
+    """Themes to try, least recently used or tried first (never either first), random among equals.
+
+    A theme that came up short counts as tried, so it moves back in the queue and the themes
+    behind it get their turn instead of being starved by the first few.
+    """
+    last_tried = last_tried or {}
     shuffled = random.sample(list(themes), len(themes))
-    return sorted(shuffled, key=lambda theme: last_used.get(theme, ""))
+    return sorted(shuffled, key=lambda theme: max(last_used.get(theme, ""), last_tried.get(theme, "")))
 
 
 def pick_spread(assets: list, count: int, policy=DEFAULT_POLICY) -> list:
@@ -84,6 +103,8 @@ def prepare_context_notification(
     settings: dict = None,
     title_templates: list = None,
     last_used: dict = None,
+    last_tried: dict = None,
+    skipped: list = None,
     upload: bool = True,
     now: datetime = None,
     policy=None,
@@ -94,7 +115,11 @@ def prepare_context_notification(
     notification opens it. Without (test / dry run) nothing is written to Immich. If the lane
     cannot be created (for example the API key lacks memory.create) the notification still goes
     out and opens the cover photo.
+
+    Themes that had too few photos are appended to `skipped` (if given), so the caller can move
+    them back in the queue.
     """
+    themes = normalize_themes(themes)
     if not themes:
         return None
     settings = settings or {}
@@ -102,7 +127,7 @@ def prepare_context_notification(
     now = now or _utc_now()
     lane_photos = max(MIN_LANE_PHOTOS, int(settings.get("lane_photos", DEFAULT_SETTINGS["lane_photos"])))
 
-    for theme in order_themes(themes, last_used or {})[:MAX_THEMES_PER_RUN]:
+    for theme in order_themes(themes, last_used or {}, last_tried)[:MAX_THEMES_PER_RUN]:
         try:
             results = search_smart(immich_url, api_key, theme)
         except requests.RequestException as e:
@@ -110,9 +135,12 @@ def prepare_context_notification(
                 logger.warning(f"  Context search for '{theme}' failed: {e}")
             continue
 
+        # Only past years: Immich titles the lane "N years ago" from its newest photo, so a photo from
+        # this year would show as "0 years ago".
         candidates = [
             a for a in results
-            if isinstance(a, dict) and a.get("id") and a["id"] not in assets_sent and _is_timeline(a) and policy.allowed(a)
+            if isinstance(a, dict) and a.get("id") and a["id"] not in assets_sent and _is_timeline(a)
+            and (_year_of(a) or now.year) < now.year and policy.allowed(a)
         ]
         # Context search always returns something, best matches first: keep only the strongest ones so a
         # year whose only hit is a weak match cannot take a slot.
@@ -120,6 +148,8 @@ def prepare_context_notification(
         if len(candidates) < MIN_LANE_PHOTOS:
             if logger:
                 logger.info(f"  Context '{theme}': only {len(candidates)} usable photos, trying the next theme")
+            if skipped is not None:
+                skipped.append(theme)
             continue
 
         chosen = pick_spread(candidates, lane_photos, policy)
@@ -198,26 +228,30 @@ def cleanup_lanes(
     """Delete lanes this app created more than `keep_days` ago. Returns how many were deleted.
 
     A lane the user saved in Immich is left alone and no longer tracked. A lane that cannot be
-    checked right now (network error) stays tracked and is retried on the next run.
+    checked right now (network error) stays tracked and is retried on the next run. A broken
+    entry is dropped and never stops the other lanes from being cleaned up.
     """
     user_state = state.get("users", {}).get(user_name, {})
     keep, deleted = [], 0
     for lane in user_state.get("lanes", []):
         try:
+            lane_id = lane["id"]
             age_days = (target_date - date.fromisoformat(lane["created"])).days
         except (KeyError, ValueError, TypeError):
             continue  # unreadable entry: drop it
+        if not lane_id:
+            continue
         if age_days < keep_days:
             keep.append(lane)
             continue
         try:
-            memory = fetch_memory(immich_url, api_key, lane["id"])
-            if memory is not None and not memory.get("isSaved"):
-                delete_memory(immich_url, api_key, lane["id"])
+            memory = fetch_memory(immich_url, api_key, lane_id)
+            if isinstance(memory, dict) and not memory.get("isSaved"):
+                delete_memory(immich_url, api_key, lane_id)
                 deleted += 1
-        except requests.RequestException as e:
+        except Exception as e:  # one lane failing must not stop the others
             if logger:
-                logger.warning(f"  Could not clean up memory lane {lane['id']}, will retry: {e}")
+                logger.warning(f"  Could not clean up memory lane {lane_id}, will retry: {e}")
             keep.append(lane)
     if "lanes" in user_state:
         user_state["lanes"] = keep

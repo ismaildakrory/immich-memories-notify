@@ -32,6 +32,7 @@ import requests
 from .config import (
     append_history,
     get_assets_sent_today,
+    get_context_last_tried,
     get_context_last_used,
     get_ever_sent_assets,
     get_lane_ids,
@@ -42,6 +43,7 @@ from .config import (
     load_config,
     load_state,
     mark_asset_sent_recent,
+    mark_context_tried,
     mark_context_used,
     mark_feature_fired,
     mark_run_done,
@@ -58,7 +60,7 @@ from .defaults import DEFAULT_SETTINGS
 from .dispatcher import send_notification
 from .features.albums import prepare_album_notification
 from .features.birthday import find_birthday_people, prepare_birthday_notification
-from .features.context import cleanup_lanes, prepare_context_notification
+from .features.context import cleanup_lanes, normalize_themes, prepare_context_notification
 from .features.memories import prepare_memory_notification
 from .features.persons import prepare_person_notification
 from .features.then_and_now import find_then_and_now_candidate, prepare_then_and_now_notification
@@ -300,7 +302,7 @@ def process_user_window(
         # Layer 2: Regular events (memory/person/album/context)
         if not notification:
             # At most one themed memory a day: each one creates a lane in Immich
-            context_ready = bool(settings.get("context_themes")) and (
+            context_ready = bool(normalize_themes(settings.get("context_themes"))) and (
                 target_date.isoformat() not in get_context_last_used(state, name).values()
             )
             eligible = [e for e in window_events
@@ -525,6 +527,7 @@ def _execute_event(
         )
 
     elif event_type == "context":
+        skipped = []
         try:
             notification = prepare_context_notification(
                 themes=settings.get("context_themes", []),
@@ -537,15 +540,21 @@ def _execute_event(
                 settings=settings,
                 title_templates=context_titles,
                 last_used=get_context_last_used(state, name),
+                last_tried=get_context_last_tried(state, name),
+                skipped=skipped,
                 upload=upload,
                 policy=policy,
             )
         except Exception as e:
             logger.warning(f"  [{name}] Themed memory failed: {e}")
             return None
+        if upload:
+            mark_context_tried(state, name, skipped, target_date)
         if upload and notification and notification.get("lane_id"):
-            # Tracked as soon as it exists, so it is cleaned up even if sending fails
+            # Tracked as soon as it exists, so it is cleaned up even if sending fails. The theme also
+            # counts as used right away: a failed send must not create another lane in the next window.
             record_lane(state, name, notification["lane_id"], target_date)
+            mark_context_used(state, name, notification["context_theme"], target_date)
         return notification
 
     elif event_type == "then_and_now":

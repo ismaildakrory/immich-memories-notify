@@ -325,7 +325,9 @@ def append_history(state: dict, user_name: str, record: dict):
 # Context themes and memory lanes
 # =============================================================================
 
-MAX_TRACKED_LANES = 50  # per user; lanes are deleted after lane_keep_days, this only bounds a stuck backlog
+# Per user. At most one lane is created a day and lane_keep_days is at most 90, so this cap is only
+# reached by a backlog that cannot be cleaned up; it never drops a lane that is still waiting for cleanup.
+MAX_TRACKED_LANES = 200
 
 
 def get_context_last_used(state: dict, user_name: str) -> dict:
@@ -337,6 +339,21 @@ def mark_context_used(state: dict, user_name: str, theme: str, target_date: date
     """Record that a context theme was sent today."""
     user_state = state.setdefault("users", {}).setdefault(user_name, {})
     user_state.setdefault("context_last_used", {})[theme] = target_date.isoformat()
+
+
+def get_context_last_tried(state: dict, user_name: str) -> dict:
+    """{theme: ISO date} of the last time each context theme was searched but had too few photos."""
+    return dict(state.get("users", {}).get(user_name, {}).get("context_last_tried", {}))
+
+
+def mark_context_tried(state: dict, user_name: str, themes: list, target_date: date):
+    """Record that these context themes came up short today, so other themes get a turn first."""
+    if not themes:
+        return
+    user_state = state.setdefault("users", {}).setdefault(user_name, {})
+    tried = user_state.setdefault("context_last_tried", {})
+    for theme in themes:
+        tried[theme] = target_date.isoformat()
 
 
 def get_lane_ids(state: dict, user_name: str) -> set:

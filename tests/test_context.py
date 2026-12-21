@@ -291,3 +291,78 @@ def test_cleanup_drops_unreadable_entries_and_ignores_users_without_lanes(fake_r
     empty = {}
     assert cleanup_lanes(URL, "k", empty, "nobody", 7, date(2026, 11, 26), logger) == 0
     assert empty == {}
+
+
+# --- review fixes -------------------------------------------------------------
+
+def test_normalize_themes_accepts_a_single_string_and_drops_junk():
+    from notify.features.context import normalize_themes
+    assert normalize_themes("sunset") == ["sunset"]
+    assert normalize_themes([" snow ", "", None, 3, "snow", "beach"]) == ["snow", "beach"]
+    assert normalize_themes(None) == [] and normalize_themes({"a": 1}) == []
+
+
+def test_a_single_string_theme_is_searched_as_one_theme(fake_requests, logger):
+    route_search(fake_requests, defaultdict(list, {"sunset": [asset(i, 2015 + i) for i in range(5)]}))
+    route_create(fake_requests)
+    result = prepare_context_notification(
+        themes="sunset", assets_sent=set(), immich_url=URL, api_key="k", messages=[], test_mode=False,
+        logger=logger, now=NOW)
+    assert result["context_theme"] == "sunset"
+    assert [c[2]["query"] for c in fake_requests.calls if c[1].endswith("/api/search/smart")] == ["sunset"]
+
+
+def test_themes_that_came_up_short_move_back_so_the_rest_get_a_turn():
+    themes = ["fireworks", "aurora", "rainbow", "sunset"]
+    tried = {"fireworks": "2026-11-25", "aurora": "2026-11-25", "rainbow": "2026-11-25"}
+    assert order_themes(themes, {}, tried)[0] == "sunset"
+    # a theme used long ago but tried recently waits behind one used more recently than that
+    assert order_themes(["a", "b"], {"a": "2026-01-01", "b": "2026-06-01"}, {"a": "2026-11-25"}) == ["b", "a"]
+
+
+def test_themes_with_too_few_photos_are_reported_as_skipped(fake_requests, logger):
+    route_search(fake_requests, {"rare": [asset(1, 2020)], "common": [asset(i, 2015 + i) for i in range(6)],
+                                 "broken": []})
+    route_create(fake_requests)
+    skipped = []
+    result = prepare(logger, themes=("rare", "common"), last_used={"common": "2026-11-25"}, skipped=skipped)
+    assert result["context_theme"] == "common" and skipped == ["rare"]
+
+
+def test_photos_from_this_year_never_end_up_in_a_lane(fake_requests, logger):
+    """The lane is titled "N years ago" from its newest photo: this year's would read "0 years ago"."""
+    this_year = [asset(50 + i, NOW.year) for i in range(10)]
+    route_search(fake_requests, {"sunset": this_year + [asset(i, 2018 + i) for i in range(4)]})
+    route_create(fake_requests)
+    result = prepare(logger)
+    assert not set(result["asset_ids"]) & {a["id"] for a in this_year}
+    (_, _, body, _), = memory_posts(fake_requests)
+    assert body["data"]["year"] < NOW.year
+
+
+def test_a_theme_with_only_this_years_photos_is_skipped(fake_requests, logger):
+    route_search(fake_requests, {"sunset": [asset(i, NOW.year) for i in range(10)]})
+    assert prepare(logger) is None and memory_posts(fake_requests) == []
+
+
+def test_lanes_waiting_for_cleanup_are_never_dropped_from_tracking():
+    state = {}
+    start = date(2026, 1, 1)
+    for day in range(90):  # one lane a day, kept for the longest allowed lane_keep_days
+        record_lane(state, "U", f"lane{day}", start + timedelta(days=day))
+    assert len(state["users"]["U"]["lanes"]) == 90
+
+
+def test_a_broken_entry_does_not_stop_the_other_lanes_being_cleaned_up(fake_requests, logger):
+    state = {"users": {"U": {"lanes": [
+        {"created": "2026-10-01"},  # no id
+        {"id": None, "created": "2026-10-01"},
+        {"id": "weird", "created": "2026-10-01"},
+        {"id": "old", "created": "2026-10-01"},
+    ]}}}
+    fake_requests.route("GET", "/api/memories/weird", lambda body: FakeResponse(["not", "a", "memory"]))
+    fake_requests.route("DELETE", "/api/memories/weird", lambda body: FakeResponse(None, status_code=204))
+    route_memory(fake_requests, "old")
+    assert cleanup_lanes(URL, "k", state, "U", 7, date(2026, 11, 26), logger) == 1
+    assert deletes(fake_requests) == ["old"]
+    assert state["users"]["U"]["lanes"] == []

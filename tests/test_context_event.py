@@ -158,3 +158,40 @@ def test_the_engine_never_tracks_a_lane_in_a_dry_run_even_if_one_is_reported(har
     run, calls = harness
     monkeypatch.setattr(engine, "prepare_context_notification", lambda **kw: context_notification())
     assert run(dry_run=True) == {}
+
+
+# --- review fixes -------------------------------------------------------------
+
+def test_a_failed_send_does_not_create_another_lane_later_today(harness):
+    run, calls = harness
+    calls["send_ok"] = False
+    state = run()
+    assert state["users"]["Tester"]["context_last_used"] == {"sunset": "2026-11-26"}
+    calls["send_ok"] = True
+    run(state)
+    assert len(calls["context"]) == 1  # the next window does not make a second lane
+    assert len(state["users"]["Tester"]["lanes"]) == 1
+
+
+def test_themes_that_came_up_short_are_remembered_on_real_runs_only(harness, monkeypatch):
+    run, calls = harness
+
+    def short(**kw):
+        calls["context"].append(kw)
+        kw["skipped"].extend(["fireworks", "aurora"])
+        return None
+
+    monkeypatch.setattr(engine, "prepare_context_notification", short)
+    state = run(themes=["fireworks", "aurora", "sunset"])
+    assert state["users"]["Tester"]["context_last_tried"] == {"fireworks": "2026-11-26", "aurora": "2026-11-26"}
+    run(state, themes=["fireworks", "aurora", "sunset"])
+    assert calls["context"][-1]["last_tried"] == {"fireworks": "2026-11-26", "aurora": "2026-11-26"}
+    assert run(themes=["fireworks"], dry_run=True) == {}
+
+
+def test_a_single_string_of_themes_still_enables_the_event(harness):
+    run, calls = harness
+    run(themes="sunset")
+    assert len(calls["context"]) == 1
+    run(themes="   ")
+    assert len(calls["context"]) == 1 and calls["fallback"] == 1
