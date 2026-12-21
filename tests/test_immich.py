@@ -42,6 +42,10 @@ def test_generated_detection_by_tag_filename_and_legacy_device():
     assert is_generated_search_item({"originalFileName": "memnotify-collage-1.jpg"})
     assert is_generated_search_item({"deviceId": "memnotify"})
     assert not is_generated_search_item({"originalFileName": "IMG_0001.jpg"})
+    # Legacy uploads (v2.1 to v3.x) were named plainly "collage.jpg"
+    assert is_generated_search_item({"originalFileName": "collage.jpg"})
+    assert not is_generated_search_item({"originalFileName": "IMG_0141-COLLAGE.jpg"})
+    assert not is_generated_search_item({"originalFileName": "collage-1438552796753.jpg"})
     assert is_generated_asset({"tags": [{"name": immich.GENERATED_TAG_NAME}]})
     assert not is_generated_asset({"tags": [{"name": "holiday"}], "originalFileName": "x.jpg"})
 

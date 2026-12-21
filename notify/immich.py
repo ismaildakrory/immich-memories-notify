@@ -795,13 +795,17 @@ def tag_asset_as_generated(immich_url: str, api_key: str, asset_id: str, logger:
 
 
 GENERATED_FILENAME_PREFIX = "memnotify-collage"
+# Collages uploaded before the prefix rename (v2.1 to v3.x) were all named plainly "collage.jpg"
+LEGACY_GENERATED_FILENAMES = {"collage.jpg"}
 
 
 
 def is_generated_search_item(asset: dict) -> bool:
-    """Cheap check usable on search results (no tags there): filename prefix or legacy device id."""
+    """Cheap check usable on search results (no tags there): filename prefix, legacy filename or legacy device id."""
+    filename = str(asset.get("originalFileName", ""))
     return (
-        str(asset.get("originalFileName", "")).startswith(GENERATED_FILENAME_PREFIX)
+        filename.startswith(GENERATED_FILENAME_PREFIX)
+        or filename in LEGACY_GENERATED_FILENAMES
         or asset.get("deviceId") == "memnotify"
         or str(asset.get("deviceAssetId", "")).startswith(GENERATED_FILENAME_PREFIX)
     )

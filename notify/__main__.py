@@ -671,9 +671,18 @@ def _notification_kind(notification: dict) -> str:
     return "memory"
 
 
+TAG_BACKFILL_VERSION = 2
+
+
 def _tag_existing_generated(config_path: str):
     """One-time backfill: find assets uploaded by the app and tag them."""
-    from .immich import GENERATED_TAG_NAME, _get_or_create_tag
+    from .immich import (
+        GENERATED_FILENAME_PREFIX,
+        GENERATED_TAG_NAME,
+        LEGACY_GENERATED_FILENAMES,
+        _get_or_create_tag,
+        is_generated_search_item,
+    )
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
     logger = logging.getLogger("immich-memories-notify")
@@ -692,23 +701,26 @@ def _tag_existing_generated(config_path: str):
             logger.error(f"[{name}] Could not create tag '{GENERATED_TAG_NAME}'")
             continue
 
-        # Search by filename prefix (all uploads use memnotify-collage-*.jpg)
+        # Search by filename: current uploads use memnotify-collage-*.jpg, older ones
+        # were plain "collage.jpg". Immich matches originalFileName as a substring, so
+        # confirm each hit with the same check the pickers use.
         headers = {"Accept": "application/json", "x-api-key": api_key, "Content-Type": "application/json"}
         asset_ids = []
-        page = 1
-        while True:
-            resp = requests.post(
-                f"{immich_url}/api/search/metadata", headers=headers,
-                json={"originalFileName": "memnotify-collage", "size": 200, "page": page}, timeout=30,
-            )
-            if resp.status_code != 200:
-                break
-            data = resp.json().get("assets", {})
-            items = data.get("items", []) if isinstance(data, dict) else data
-            asset_ids.extend(a["id"] for a in items if a.get("id"))
-            if len(items) < 200:
-                break
-            page += 1
+        for term in (GENERATED_FILENAME_PREFIX, *LEGACY_GENERATED_FILENAMES):
+            page = 1
+            while True:
+                resp = requests.post(
+                    f"{immich_url}/api/search/metadata", headers=headers,
+                    json={"originalFileName": term, "size": 200, "page": page}, timeout=30,
+                )
+                if resp.status_code != 200:
+                    break
+                data = resp.json().get("assets", {})
+                items = data.get("items", []) if isinstance(data, dict) else data
+                asset_ids.extend(a["id"] for a in items if a.get("id") and is_generated_search_item(a) and a["id"] not in asset_ids)
+                if len(items) < 200:
+                    break
+                page += 1
 
         if not asset_ids:
             logger.info(f"[{name}] No app-generated assets found")
@@ -866,11 +878,13 @@ def run_slot(args, config: dict, slot: int, notification_windows: list, state_fi
     # Load state (fresh — another process may have written during the delay)
     state = load_state(state_file)
 
-    # One-time migration: tag existing app-generated assets
-    if not state.get("tag_backfill_done"):
+    # One-time migration: tag existing app-generated assets.
+    # Version 2 also catches legacy "collage.jpg" uploads, so installs that ran v1 rerun it once.
+    if state.get("tag_backfill_version", 1 if state.get("tag_backfill_done") else 0) < TAG_BACKFILL_VERSION:
         logger.info("Running one-time backfill: tagging app-generated assets...")
         _tag_existing_generated(args.config)
         state["tag_backfill_done"] = True
+        state["tag_backfill_version"] = TAG_BACKFILL_VERSION
         save_state(state_file, state)
 
     # Get enabled users
