@@ -10,7 +10,13 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
-from .defaults import ALL_EVENTS, DEPRECATED_SETTINGS, apply_setting_defaults, apply_template_defaults
+from .defaults import (
+    ALL_EVENTS,
+    DEPRECATED_SETTINGS,
+    apply_setting_defaults,
+    apply_template_defaults,
+    upgrade_to_context_event,
+)
 
 # =============================================================================
 # Logging Setup
@@ -100,6 +106,8 @@ def load_config(config_path: str = "config.yaml") -> dict:
     # Migrate old collage_year_range → year_range
     if "collage_year_range" in settings and "year_range" not in settings:
         settings["year_range"] = settings.pop("collage_year_range")
+    # Configs from before themed memories get them turned on (the dashboard also saves this once)
+    upgrade_to_context_event(config)
     apply_setting_defaults(settings)
     apply_template_defaults(config)
 
@@ -319,6 +327,54 @@ def append_history(state: dict, user_name: str, record: dict):
     history.append(record)
     if len(history) > MAX_HISTORY_RECORDS:
         del history[: len(history) - MAX_HISTORY_RECORDS]
+
+
+# =============================================================================
+# Context themes and memory lanes
+# =============================================================================
+
+# Per user. At most one lane is created a day and lane_keep_days is at most 90, so this cap is only
+# reached by a backlog that cannot be cleaned up; it never drops a lane that is still waiting for cleanup.
+MAX_TRACKED_LANES = 200
+
+
+def get_context_last_used(state: dict, user_name: str) -> dict:
+    """{theme: ISO date} of the last time each context theme was sent to this user."""
+    return dict(state.get("users", {}).get(user_name, {}).get("context_last_used", {}))
+
+
+def mark_context_used(state: dict, user_name: str, theme: str, target_date: date):
+    """Record that a context theme was sent today."""
+    user_state = state.setdefault("users", {}).setdefault(user_name, {})
+    user_state.setdefault("context_last_used", {})[theme] = target_date.isoformat()
+
+
+def get_context_last_tried(state: dict, user_name: str) -> dict:
+    """{theme: ISO date} of the last time each context theme was searched but had too few photos."""
+    return dict(state.get("users", {}).get(user_name, {}).get("context_last_tried", {}))
+
+
+def mark_context_tried(state: dict, user_name: str, themes: list, target_date: date):
+    """Record that these context themes came up short today, so other themes get a turn first."""
+    if not themes:
+        return
+    user_state = state.setdefault("users", {}).setdefault(user_name, {})
+    tried = user_state.setdefault("context_last_tried", {})
+    for theme in themes:
+        tried[theme] = target_date.isoformat()
+
+
+def get_lane_ids(state: dict, user_name: str) -> set:
+    """Ids of the memory lanes this app created for the user (still tracked)."""
+    return {lane.get("id") for lane in state.get("users", {}).get(user_name, {}).get("lanes", [])}
+
+
+def record_lane(state: dict, user_name: str, memory_id: str, target_date: date):
+    """Remember a memory lane created by this app so it can be cleaned up later."""
+    user_state = state.setdefault("users", {}).setdefault(user_name, {})
+    lanes = user_state.setdefault("lanes", [])
+    lanes.append({"id": memory_id, "created": target_date.isoformat()})
+    del lanes[:-MAX_TRACKED_LANES]
 
 
 # =============================================================================

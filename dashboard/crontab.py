@@ -7,9 +7,10 @@ from pathlib import Path
 
 import yaml
 
-from notify.defaults import build_default_config
+from notify.defaults import build_default_config, upgrade_to_context_event
 
 from .utils.envfile import parse_env_line
+from .utils.filelock import exclusive_lock
 
 ENV_FILE = os.environ.get("CRON_ENV_PATH", "/app/.cron.env")
 CRONTAB_PATH = os.environ.get("CRONTAB_PATH", "/app/crontab")
@@ -20,7 +21,10 @@ DEFAULT_CONFIG = build_default_config()
 
 
 def ensure_config(config_path: str = "/app/config.yaml"):
-    """Create default config.yaml if it doesn't exist or is empty, so the dashboard can start."""
+    """Create default config.yaml if it doesn't exist or is empty, so the dashboard can start.
+
+    An existing config from before themed memories is upgraded once (see upgrade_to_context_event).
+    """
     path = Path(config_path)
     log = logging.getLogger("dashboard")
 
@@ -29,8 +33,14 @@ def ensure_config(config_path: str = "/app/config.yaml"):
         # bind mount) still needs the default config, otherwise there are no
         # notification windows and the scheduler never fires.
         try:
-            with open(path) as f:
-                if yaml.safe_load(f) is not None:
+            with exclusive_lock(config_path):
+                with open(path) as f:
+                    existing = yaml.safe_load(f)
+                if existing is not None:
+                    if upgrade_to_context_event(existing):
+                        log.info("Themed memories are new: turning them on with the default themes")
+                        with open(path, "w") as f:
+                            yaml.dump(existing, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
                     return
         except yaml.YAMLError:
             log.warning(f"{config_path} contains invalid YAML — leaving it untouched")
