@@ -81,8 +81,10 @@ def test_the_context_event_gets_the_configured_themes_and_templates(harness):
     assert kw["title_templates"] and kw["messages"]  # the default templates
 
 
-def test_themes_are_off_by_default():
-    assert DEFAULT_SETTINGS["context_themes"] == []
+def test_themes_are_on_by_default():
+    from notify.defaults import DEFAULT_WINDOWS
+    assert DEFAULT_SETTINGS["context_themes"]
+    assert all("context" in w["events"] for w in DEFAULT_WINDOWS[1:])
 
 
 def test_at_most_one_themed_memory_a_day(harness):
@@ -203,3 +205,53 @@ def test_test_mode_can_send_a_themed_memory_after_a_real_one_today(harness):
     run(state, test_mode=True)
     assert len(calls["context"]) == 1 and calls["context"][0]["upload"] is False
     assert "lanes" not in state["users"]["Tester"]  # a test never creates or tracks a lane
+
+
+# --- on by default: one-time upgrade of older configs --------------------------
+
+def old_config():
+    return {"settings": {"notification_windows": [
+        {"start": "09:00", "end": "10:00", "events": ["memory", "person"]},
+        {"start": "13:00", "end": "14:00", "events": ["person", "album", "collage"]},
+        {"start": "17:00", "end": "18:00", "events": ["memory"]},
+        {"start": "21:00", "end": "22:00", "events": ["album"]},
+    ]}}
+
+
+def test_an_older_config_gets_themes_and_context_in_its_mixed_windows():
+    from notify.defaults import DEFAULT_CONTEXT_THEMES, upgrade_to_context_event
+    config = old_config()
+    assert upgrade_to_context_event(config) is True
+    settings = config["settings"]
+    assert settings["context_themes"] == DEFAULT_CONTEXT_THEMES
+    assert [w["events"] for w in settings["notification_windows"]] == [
+        ["memory", "person"],  # window 1 is left alone
+        ["person", "album", "collage", "context"],
+        ["memory"],  # a memory-only window stays memory-only
+        ["album", "context"],
+    ]
+    assert upgrade_to_context_event(config) is False  # only once
+
+
+def test_a_config_that_turned_themes_off_stays_off():
+    from notify.defaults import upgrade_to_context_event
+    config = old_config()
+    config["settings"]["context_themes"] = []
+    before = copy.deepcopy(config)
+    assert upgrade_to_context_event(config) is False and config == before
+    assert upgrade_to_context_event({}) is False and upgrade_to_context_event({"settings": None}) is False
+
+
+def test_load_config_upgrades_an_older_config(tmp_path):
+    import yaml
+
+    from notify.config import load_config
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(old_config()))
+    settings = load_config(str(path))["settings"]
+    assert settings["context_themes"] and "context" in settings["notification_windows"][1]["events"]
+    off = old_config()
+    off["settings"]["context_themes"] = []
+    path.write_text(yaml.safe_dump(off))
+    settings = load_config(str(path))["settings"]
+    assert settings["context_themes"] == [] and "context" not in settings["notification_windows"][1]["events"]

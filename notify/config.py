@@ -10,7 +10,13 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
-from .defaults import ALL_EVENTS, DEPRECATED_SETTINGS, apply_setting_defaults, apply_template_defaults
+from .defaults import (
+    ALL_EVENTS,
+    DEPRECATED_SETTINGS,
+    apply_setting_defaults,
+    apply_template_defaults,
+    upgrade_to_context_event,
+)
 
 # =============================================================================
 # Logging Setup
@@ -100,6 +106,8 @@ def load_config(config_path: str = "config.yaml") -> dict:
     # Migrate old collage_year_range → year_range
     if "collage_year_range" in settings and "year_range" not in settings:
         settings["year_range"] = settings.pop("collage_year_range")
+    # Configs from before themed memories get them turned on (the dashboard also saves this once)
+    upgrade_to_context_event(config)
     apply_setting_defaults(settings)
     apply_template_defaults(config)
 

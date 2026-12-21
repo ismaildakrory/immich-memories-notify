@@ -30,3 +30,20 @@ def test_ensure_config_writes_defaults_for_empty_file(tmp_path):
     cfg.write_text("users: [{name: X}]\n")
     crontab.ensure_config(str(cfg))
     assert yaml.safe_load(cfg.read_text())["users"][0]["name"] == "X"
+
+
+def test_ensure_config_turns_themed_memories_on_once_for_an_older_config(tmp_path):
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(yaml.safe_dump({"users": [{"name": "X"}], "settings": {"notification_windows": [
+        {"start": "09:00", "end": "10:00", "events": ["memory"]},
+        {"start": "13:00", "end": "14:00", "events": ["person", "album"]}]}}))
+    crontab.ensure_config(str(cfg))
+    data = yaml.safe_load(cfg.read_text())
+    assert data["users"] == [{"name": "X"}] and data["settings"]["context_themes"]
+    assert data["settings"]["notification_windows"][1]["events"] == ["person", "album", "context"]
+    # the user turns it off: a restart must not turn it back on
+    data["settings"]["context_themes"] = []
+    data["settings"]["notification_windows"][1]["events"] = ["person", "album"]
+    cfg.write_text(yaml.safe_dump(data))
+    crontab.ensure_config(str(cfg))
+    assert yaml.safe_load(cfg.read_text()) == data

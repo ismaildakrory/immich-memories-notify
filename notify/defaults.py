@@ -7,6 +7,9 @@ layer picks it up.
 
 ALL_EVENTS = ["memory", "person", "album", "context", "then_and_now", "trip_highlights", "collage"]
 
+# Themed memories are on by default with these themes; `context_themes: []` turns them off
+DEFAULT_CONTEXT_THEMES = ["sunset", "beach", "snow", "mountains", "flowers", "food"]
+
 DEFAULT_WINDOWS = [
     {"start": "08:00", "end": "09:00", "events": ["memory"]},
     {"start": "10:00", "end": "12:00", "events": list(ALL_EVENTS)},
@@ -44,7 +47,7 @@ DEFAULT_SETTINGS = {
     "trip_highlights_min_photos": 5,
     "trip_highlights_repeat_days": 90,
     "birthday_enabled": True,
-    "context_themes": [],  # off until themes are set, e.g. ["sunset", "beach", "snow"]
+    "context_themes": list(DEFAULT_CONTEXT_THEMES),
     "lane_photos": 8,
     "lane_keep_days": 7,
     "notification_windows": DEFAULT_WINDOWS,
@@ -160,6 +163,25 @@ def build_default_config() -> dict:
         "settings": _deep_copy(DEFAULT_SETTINGS),
         **_deep_copy(DEFAULT_TEMPLATES),
     }
+
+
+def upgrade_to_context_event(config: dict) -> bool:
+    """Turn themed memories on for a config from before they existed. Returns True if it changed.
+
+    A config without a `context_themes` key predates the feature: it gets the default themes and
+    `context` is added to every window after the first that already mixes in person or album
+    photos. Once the key exists (any value, `[]` included) the config is never touched again,
+    so a user who turns the feature off keeps it off.
+    """
+    settings = config.get("settings") if isinstance(config, dict) else None
+    if not isinstance(settings, dict) or "context_themes" in settings:
+        return False
+    settings["context_themes"] = list(DEFAULT_CONTEXT_THEMES)
+    for i, window in enumerate(settings.get("notification_windows") or []):
+        events = window.get("events") if isinstance(window, dict) else None
+        if i > 0 and isinstance(events, list) and "context" not in events and {"person", "album"} & set(events):
+            events.append("context")
+    return True
 
 
 def apply_setting_defaults(settings: dict) -> dict:

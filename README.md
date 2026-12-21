@@ -152,12 +152,12 @@ settings:
   birthday_enabled: true        # Birthday greetings (pre-empts window 1)
 
   # Themed memories (event type `context`): the best matches of a context search, spread over the
-  # years, become an Immich memory lane and the notification opens it. Off until you list themes;
+  # years, become an Immich memory lane and the notification opens it. On by default; `[]` turns it off;
   # at most one a day. Needs Immich's machine learning (context search) and the memory.create and
   # memory.delete API key permissions. The lane also shows in the app's memory bar for about three
   # days, titled "N years ago" (Immich has no other memory type), so photos from this year are left out.
   # Web links (Apprise, or Tap opens: Web) open the lane at /memories/<id>, which needs Immich 3.3+.
-  context_themes: [sunset, beach, snow, mountains, food, flowers]  # any search Immich understands; [] = off
+  context_themes: [sunset, beach, snow, mountains, flowers, food]  # any search Immich understands; [] = off
   lane_photos: 8                # Photos per lane (3-20)
   lane_keep_days: 7             # Delete lanes this app created after N days (lanes you saved are kept)
 

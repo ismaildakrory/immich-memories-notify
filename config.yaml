@@ -17,6 +17,8 @@ settings:
   top_persons_limit: 5
   exclude_recent_days: 30
   asset_repeat_days: 60
+  skip_screenshots: true
+  click_links: app
   include_location: true
   include_album: true
   video_emoji: true
@@ -36,7 +38,13 @@ settings:
   trip_highlights_min_photos: 5
   trip_highlights_repeat_days: 90
   birthday_enabled: true
-  context_themes: []
+  context_themes:
+  - sunset
+  - beach
+  - snow
+  - mountains
+  - flowers
+  - food
   lane_photos: 8
   lane_keep_days: 7
   notification_windows:
