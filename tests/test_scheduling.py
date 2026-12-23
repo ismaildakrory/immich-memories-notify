@@ -38,7 +38,7 @@ def test_run_markers_lifecycle_and_pruning():
     d = date(2026, 3, 10)
     cfg.mark_run_started(state, date(2026, 3, 1), 1)
     cfg.mark_run_started(state, d, 2, now=datetime(2026, 3, 10, 12, 0))
-    assert cfg.get_run_marker(state, d, 2) == {"started": "2026-03-10T12:00:00", "done": False}
+    assert cfg.get_run_marker(state, d, 2) == {"started": "2026-03-10T12:00:00", "done": False, "attempts": 1}
     assert cfg.get_run_marker(state, date(2026, 3, 1), 1) is None  # pruned (> 3 days old)
     cfg.mark_run_done(state, d, 2)
     assert cfg.get_run_marker(state, d, 2)["done"] is True
@@ -65,12 +65,39 @@ def test_catch_up_runs_window_that_never_started():
 
 def test_catch_up_skips_run_still_sleeping_in_window():
     state = _state_with({1: (datetime(2026, 5, 5, 8, 0), False)})
-    assert cfg.slots_due_for_catch_up(W, state, datetime(2026, 5, 5, 9, 0)) == []
+    assert cfg.slots_due_for_catch_up(W, state, datetime(2026, 5, 5, 9, 0), running={1}) == []
+    # a late random delay may still be sending just past the window end: not a second run either
+    assert cfg.slots_due_for_catch_up(W, state, datetime(2026, 5, 5, 10, 0, 1), running={1}) == []
 
 
 def test_catch_up_reruns_run_that_died_mid_delay():
     state = _state_with({1: (datetime(2026, 5, 5, 8, 0), False)})
+    assert cfg.slots_due_for_catch_up(W, state, datetime(2026, 5, 5, 9, 0)) == [1]
     assert cfg.slots_due_for_catch_up(W, state, datetime(2026, 5, 5, 10, 30)) == [1]
+
+
+def test_catch_up_leaves_a_starting_window_to_its_own_cron_job():
+    # both cron lines fire at 08:00:00; catch-up used to win and send without the random delay
+    assert cfg.slots_due_for_catch_up(W, {}, datetime(2026, 5, 5, 8, 0, 0, 200000)) == []
+    assert cfg.slots_due_for_catch_up(W, {}, datetime(2026, 5, 5, 8, 10)) == [1]
+
+
+def test_catch_up_gives_up_after_max_attempts():
+    state = {}
+    for attempt in range(cfg.MAX_RUN_ATTEMPTS):
+        assert cfg.slots_due_for_catch_up(W, state, datetime(2026, 5, 5, 9, 0)) == [1], attempt
+        cfg.mark_run_started(state, date(2026, 5, 5), 1)
+    assert cfg.slots_due_for_catch_up(W, state, datetime(2026, 5, 5, 9, 0)) == []
+
+
+def test_slot_lock_shows_a_live_run_and_frees_itself(tmp_path):
+    state_file = str(tmp_path / "state" / "state.json")
+    with cfg.slot_run_lock(state_file, 2) as first:
+        assert first is True
+        assert cfg.running_slots(state_file, [1, 2, 3]) == {2}
+        with cfg.slot_run_lock(state_file, 2) as second:
+            assert second is False
+    assert cfg.running_slots(state_file, [1, 2, 3]) == set()
 
 
 def test_catch_up_skips_done_and_too_late():

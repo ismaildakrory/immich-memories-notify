@@ -14,7 +14,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from ..crontab import dump_env
-from ..utils.envfile import parse_env_line
+from ..utils.envfile import env_suffix, parse_env_line
 from ..utils.filelock import read_lock, write_lock
 
 router = APIRouter()
@@ -177,7 +177,7 @@ def get_env_var_name(user_name: str, var_type: str) -> str:
         pass
 
     # Fallback to standard naming
-    safe_name = user_name.upper().replace(" ", "_")
+    safe_name = env_suffix(user_name)
     fallbacks = {
         "api_key": f"IMMICH_API_KEY_{safe_name}",
         "ntfy_password": f"NTFY_PASSWORD_{safe_name}",
@@ -361,7 +361,7 @@ async def mark_setup_complete():
 
 
 @router.post("/test/immich")
-async def test_immich_connection(req: ConnectionTestRequest):
+def test_immich_connection(req: ConnectionTestRequest):
     """Test connectivity to the Immich server."""
     url = req.url.strip().rstrip("/")
     if not url:
@@ -385,7 +385,7 @@ async def test_immich_connection(req: ConnectionTestRequest):
 
 
 @router.post("/test/ntfy")
-async def test_ntfy_connection(req: ConnectionTestRequest):
+def test_ntfy_connection(req: ConnectionTestRequest):
     """Test connectivity to the ntfy server."""
     url = req.url.strip().rstrip("/")
     if not url:

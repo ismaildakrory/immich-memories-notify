@@ -39,13 +39,16 @@ def get_config_path(request: Request) -> str:
 
 
 @router.post("/trigger/{slot}", response_model=TestTriggerResponse)
-async def trigger_test_notification(
+def trigger_test_notification(
     request: Request,
     slot: int,
     dry_run: bool = Query(False, description="Preview without sending"),
 ):
     """
     Trigger a test notification for a specific slot.
+
+    A plain `def` so FastAPI runs it in a thread: the run can take minutes and
+    would otherwise block every other request, /health included.
 
     Args:
         slot: The notification slot number (1-5)

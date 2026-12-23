@@ -6,6 +6,7 @@ from datetime import date
 from typing import List, Optional
 
 from ..immich import fetch_people, get_random_person_photo
+from ..utils import format_template
 
 
 def find_birthday_people(
@@ -79,18 +80,13 @@ def prepare_birthday_notification(
     asset = result["asset"]
     asset_id = asset.get("id")
 
+    message = f"Happy Birthday, {person_name}! 🎂"
     if messages:
-        message = random.choice(messages).format(person_name=person_name)
-    else:
-        message = f"Happy Birthday, {person_name}! 🎂"
+        message = format_template(random.choice(messages), message, person_name=person_name)
 
+    title = f"Happy Birthday, {person_name}! 🎉"
     if title_templates:
-        try:
-            title = random.choice(title_templates).format(person_name=person_name)
-        except (KeyError, ValueError):
-            title = f"Happy Birthday, {person_name}! 🎉"
-    else:
-        title = f"Happy Birthday, {person_name}! 🎉"
+        title = format_template(random.choice(title_templates), title, person_name=person_name)
 
     if test_mode:
         title = "[TEST] " + title

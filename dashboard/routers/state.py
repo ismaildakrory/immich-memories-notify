@@ -118,10 +118,19 @@ async def clear_user_today(request: Request, name: str):
 
 @router.delete("/")
 async def clear_all_state(request: Request):
-    """Clear all state (allows re-sending all notifications)."""
+    """Clear every user's state (allows re-sending all notifications).
+
+    Kept: the run markers, or catch-up would send today's windows again right away, and the
+    memory lanes, or the app could no longer remove them from Immich.
+    """
     state_path = get_state_path(request)
 
-    save_state(state_path, {"users": {}})
+    try:
+        old = load_state(state_path)
+    except json.JSONDecodeError:
+        old = {}
+    users = {name: {"lanes": u["lanes"]} for name, u in old.get("users", {}).items() if u.get("lanes")}
+    save_state(state_path, {**old, "users": users})
     return {"message": "All state cleared"}
 
 

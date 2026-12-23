@@ -11,7 +11,7 @@ from ..immich import (
     is_generated_asset,
     select_asset_with_face_preference,
 )
-from ..utils import fix_plurals, format_location, get_primary_album
+from ..utils import fix_plurals, format_location, format_template, get_primary_album
 
 
 def choose_memory_year(parsed: dict, excluded_assets: set, assets_sent_today: set) -> Optional[int]:
@@ -143,11 +143,7 @@ def prepare_memory_notification(
         "album_name": album_name or "",
     }
 
-    # Safely format message (ignore missing placeholders)
-    try:
-        message = message_template.format(**format_kwargs)
-    except (KeyError, ValueError, IndexError):
-        message = message_template.format(year=year, years_ago=years_ago)
+    message = format_template(message_template, f"You have memories from {year}!", **format_kwargs)
 
     # Append location context if available (33% chance)
     if location_str and location_str not in message and random.random() < 0.33:

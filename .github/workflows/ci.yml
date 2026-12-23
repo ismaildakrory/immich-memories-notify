@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:  # publish.yml runs the same checks before a release
 
 jobs:
   lint-and-test:

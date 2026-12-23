@@ -328,6 +328,11 @@ EOF
     print_ok ".env created (permissions: 600)"
 fi
 
+# The dashboard creates users in the bundled ntfy server through the Docker socket proxy
+if [ "$USE_BUNDLED_NTFY" = "y" ] && ! grep -q '^COMPOSE_PROFILES=' "$ENV_FILE" 2>/dev/null; then
+    printf '\n# Starts docker-socket-proxy, used to manage the bundled ntfy users\nCOMPOSE_PROFILES=bundled-ntfy\n' >> "$ENV_FILE"
+fi
+
 # Ensure state directory exists (needed for volume mount)
 mkdir -p state
 # Ensure config.yaml exists (needed for volume mount)
@@ -443,8 +448,8 @@ if [ "$START_NOW" = "y" ]; then
     echo ""
 
     if [ "$USE_BUNDLED_NTFY" = "y" ]; then
-        echo -e "  ${BOLD}${COMPOSE_CMD} up -d ntfy${NC}"
-        $COMPOSE_CMD up -d ntfy
+        echo -e "  ${BOLD}${COMPOSE_CMD} up -d ntfy docker-socket-proxy${NC}"
+        $COMPOSE_CMD up -d ntfy docker-socket-proxy
         echo ""
     fi
 
@@ -475,7 +480,7 @@ else
     echo "  When ready, start the services:"
     echo ""
     if [ "$USE_BUNDLED_NTFY" = "y" ]; then
-        echo -e "    ${BOLD}${COMPOSE_CMD} up -d ntfy${NC}"
+        echo -e "    ${BOLD}${COMPOSE_CMD} up -d ntfy docker-socket-proxy${NC}"
     fi
     if [ "$USE_GHCR" = "y" ]; then
         echo -e "    ${BOLD}${COMPOSE_CMD} up -d dashboard${NC}"

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import requests
 
-from .config import load_config, load_state, save_state
+from .config import engine_lock, load_config, load_state, save_state
 from .dispatcher import send_notification
 
 GITHUB_REPO = "ismaildakrory/immich-memories-notify"
@@ -105,5 +105,7 @@ def check_for_updates(config_path: str = "config.yaml", logger: logging.Logger =
     logger.info(f"Update notification sent to {admin['name']} (v{current_version} -> v{latest_version})")
 
     # Mark as notified so we don't spam
-    state["update_notified_version"] = latest_version
-    save_state(state_file, state)
+    with engine_lock(state_file):
+        state = load_state(state_file)  # fresh: a window may have run in the meantime
+        state["update_notified_version"] = latest_version
+        save_state(state_file, state)

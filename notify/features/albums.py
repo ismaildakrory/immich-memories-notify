@@ -12,7 +12,7 @@ from ..immich import (
     get_album_assets,
     is_generated_asset,
 )
-from ..utils import format_location, get_primary_album
+from ..utils import format_location, format_template, get_primary_album
 
 
 def prepare_album_notification(
@@ -122,10 +122,7 @@ def prepare_album_notification(
             "location": location_str,
         }
 
-        try:
-            message = message_template.format(**format_kwargs)
-        except (KeyError, ValueError, IndexError):
-            message = message_template.format(album_name=album_name)
+        message = format_template(message_template, f"A random moment from {album_name}", **format_kwargs)
 
         if location_str and location_str not in message and random.random() < 0.33:
             message = f"{message} 📍 {location_str}"

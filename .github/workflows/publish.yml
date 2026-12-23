@@ -9,7 +9,11 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
   build-and-push:
+    needs: checks
     runs-on: ubuntu-latest
     permissions:
       contents: read

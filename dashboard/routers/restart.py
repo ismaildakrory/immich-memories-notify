@@ -24,7 +24,7 @@ def _delayed_exit():
 
 
 @router.post("/scheduler", response_model=RestartResponse)
-async def restart_scheduler():
+def restart_scheduler():
     """Reload the scheduler crontab."""
     try:
         reload_scheduler()

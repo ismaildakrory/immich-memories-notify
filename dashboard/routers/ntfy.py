@@ -51,7 +51,7 @@ def _run_docker_exec(container: str, args: list[str], env: dict | None = None) -
 
 
 @router.get("/status")
-async def get_ntfy_status():
+def get_ntfy_status():
     """Check if the bundled ntfy container is running."""
     try:
         result = subprocess.run(
@@ -73,7 +73,7 @@ async def get_ntfy_status():
 
 
 @router.post("/create-user", response_model=NtfyCreateUserResponse)
-async def create_ntfy_user(req: NtfyCreateUserRequest):
+def create_ntfy_user(req: NtfyCreateUserRequest):
     """
     Create a ntfy user in the bundled ntfy container and grant topic access.
 

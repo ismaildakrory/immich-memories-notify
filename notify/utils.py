@@ -47,6 +47,14 @@ def fix_plurals(text: str) -> str:
     return _PLURAL_RE.sub(lambda m: "1 " + ("memory" if m.group(1) == "memories" else m.group(1)[:-1]), text)
 
 
+def format_template(template: str, fallback: str, **fields) -> str:
+    """Fill a user-edited template; a broken one gives the fallback instead of an exception."""
+    try:
+        return template.format(**fields)
+    except (KeyError, ValueError, IndexError, AttributeError):
+        return fallback
+
+
 def format_location(exif_info: dict) -> dict:
     """
     Extract location from exifInfo.

@@ -5,7 +5,7 @@ import random
 from typing import Optional
 
 from ..immich import fetch_asset_albums, fetch_asset_details, get_random_person_photo
-from ..utils import format_location, get_primary_album
+from ..utils import format_location, format_template, get_primary_album
 
 
 def prepare_person_notification(
@@ -91,11 +91,7 @@ def prepare_person_notification(
         "album_name": album_name or "",
     }
 
-    # Safely format message
-    try:
-        message = message_template.format(**format_kwargs)
-    except (KeyError, ValueError, IndexError):
-        message = message_template.format(person_name=person_name)
+    message = format_template(message_template, f"A lovely moment with {person_name}...", **format_kwargs)
 
     # Append location context if available (33% chance)
     if location_str and location_str not in message and random.random() < 0.33:

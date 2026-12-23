@@ -14,6 +14,7 @@ import requests
 
 from ..defaults import DEFAULT_SETTINGS
 from ..immich import DEFAULT_POLICY, create_memory, delete_memory, fetch_memory, search_smart
+from ..utils import format_template
 
 MIN_LANE_PHOTOS = 3  # fewer usable matches than this and the theme is skipped
 MAX_THEMES_PER_RUN = 3  # themes searched per notification, so a slow server cannot stall a window
@@ -82,13 +83,6 @@ def _parse_moment(value: str, fallback: datetime) -> datetime:
     try:
         return datetime.fromisoformat(value.replace("Z", "+00:00")).replace(tzinfo=None)
     except (AttributeError, ValueError):
-        return fallback
-
-
-def _format(template: str, fallback: str, **kwargs) -> str:
-    try:
-        return template.format(**kwargs)
-    except (KeyError, ValueError, IndexError):
         return fallback
 
 
@@ -184,9 +178,9 @@ def prepare_context_notification(
             "last_year": last_year,
         }
         default_message = f"{len(asset_ids)} photos of {theme}, {first_year} to {last_year}"
-        message = _format(random.choice(messages), default_message, **fields) if messages else default_message
+        message = format_template(random.choice(messages), default_message, **fields) if messages else default_message
         default_title = f"{theme.capitalize()}, across the years"
-        title = _format(random.choice(title_templates), default_title, **fields) if title_templates else default_title
+        title = format_template(random.choice(title_templates), default_title, **fields) if title_templates else default_title
         if test_mode:
             title = "[TEST] " + title
 

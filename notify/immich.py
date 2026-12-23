@@ -603,7 +603,7 @@ def select_asset_with_face_preference(
         ]
     chosen, label = _weighted_bucket_choice(buckets, policy.choose)
     if chosen is None:
-        chosen, label = policy.choose(available), "random asset"
+        return None  # everything available turned out to be app-generated
     if logger:
         logger.debug(f"Selected asset ({label})")
     return chosen

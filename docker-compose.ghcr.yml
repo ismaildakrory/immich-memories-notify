@@ -47,7 +47,7 @@ services:
       - CONFIG_PATH=/app/config.yaml
       - STATE_PATH=/app/state/state.json
       - ENV_PATH=/app/.env
-      - DOCKER_HOST=tcp://127.0.0.1:2375   # via docker-socket-proxy
+      - DOCKER_HOST=tcp://127.0.0.1:2375   # docker-socket-proxy (bundled ntfy only)
       - PUID=${PUID:-1000}                 # owner of config.yaml/.env/state on the host
       - PGID=${PGID:-1000}
       - DASHBOARD_USER=${DASHBOARD_USER:-admin}
@@ -55,8 +55,6 @@ services:
       - DASHBOARD_PORT=${DASHBOARD_PORT:-5000}
     network_mode: host
     restart: unless-stopped
-    depends_on:
-      - docker-socket-proxy
     logging:
       driver: json-file
       options:
@@ -64,10 +62,14 @@ services:
         max-file: "3"
 
   # ------------------------------------------------------------
-  # Docker socket proxy — the dashboard never sees the raw socket.
-  # Only container inspect/exec (bundled ntfy user management) is allowed.
+  # Docker socket proxy — only for the bundled ntfy server, so the dashboard
+  # can create ntfy users in it. Off unless COMPOSE_PROFILES=bundled-ntfy is
+  # set in .env (setup.sh does that when you pick the bundled server).
+  # It limits the API to containers, but creating containers is part of that:
+  # treat access to port 2375 like root on the host.
   # ------------------------------------------------------------
   docker-socket-proxy:
+    profiles: ["bundled-ntfy"]
     image: tecnativa/docker-socket-proxy:v0.5.0
     container_name: immich-memories-docker-proxy
     environment:

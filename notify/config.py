@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import sys
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Optional
@@ -383,10 +384,56 @@ def record_lane(state: dict, user_name: str, memory_id: str, target_date: date):
 #
 # state["runs"] = {"YYYY-MM-DD": {"<slot>": {"started": iso, "done": bool}}}
 # A slot run marks itself "started" before its random delay and "done" after
-# processing. `--catch-up` uses these to find windows that never ran (container
-# was down at the cron time) or died mid-delay.
+# every user was handled. `--catch-up` uses these to find windows that never ran
+# (container was down at the cron time), died mid-delay, or failed to send.
+# "attempts" counts the starts, so a window that keeps failing is given up.
 
 RUN_MARKER_KEEP_DAYS = 3
+MAX_RUN_ATTEMPTS = 4  # the scheduled run plus three retries
+CATCH_UP_GRACE_MINUTES = 5  # the window's own cron job gets this long to start before catch-up steps in
+
+
+def _open_lock(path: Path):
+    """Open a lock file, read-only if another user owns it (flock works on either)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        return open(path, "a")
+    except PermissionError:
+        return open(path)
+
+
+@contextmanager
+def slot_run_lock(state_file: str, slot: int):
+    """Held by a window's run from before its random delay until it is finished.
+
+    Yields False if another process holds it. The kernel drops the lock when the
+    process dies, so a killed run never looks like one that is still waiting.
+    """
+    with _open_lock(Path(state_file).parent / f"slot-{slot}.lock") as lock_f:
+        try:
+            fcntl.flock(lock_f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+
+
+@contextmanager
+def engine_lock(state_file: str):
+    """Serialises runs while they load, change and save the state, so none overwrites another."""
+    with _open_lock(Path(state_file).parent / "engine.lock") as lock_f:
+        fcntl.flock(lock_f, fcntl.LOCK_EX)
+        yield
+
+
+def running_slots(state_file: str, slots) -> set:
+    """The windows whose run is alive right now (sleeping out its delay or sending)."""
+    running = set()
+    for slot in slots:
+        with slot_run_lock(state_file, slot) as free:
+            if not free:
+                running.add(slot)
+    return running
 
 
 def get_run_marker(state: dict, target_date: date, slot: int) -> Optional[dict]:
@@ -395,9 +442,11 @@ def get_run_marker(state: dict, target_date: date, slot: int) -> Optional[dict]:
 
 def mark_run_started(state: dict, target_date: date, slot: int, now: datetime = None):
     runs = state.setdefault("runs", {})
-    runs.setdefault(target_date.isoformat(), {})[str(slot)] = {
+    day_runs = runs.setdefault(target_date.isoformat(), {})
+    day_runs[str(slot)] = {
         "started": (now or datetime.now()).isoformat(timespec="seconds"),
         "done": False,
+        "attempts": day_runs.get(str(slot), {}).get("attempts", 0) + 1,
     }
     for day in list(runs):
         try:
@@ -412,14 +461,19 @@ def mark_run_done(state: dict, target_date: date, slot: int):
     marker["done"] = True
 
 
-def slots_due_for_catch_up(windows: list, state: dict, now: datetime, max_late_hours: float = 3.0) -> list:
+def slots_due_for_catch_up(windows: list, state: dict, now: datetime, max_late_hours: float = 3.0,
+                           running: set = frozenset()) -> list:
     """Return 1-indexed slots that should run now because their scheduled run never completed.
 
-    A slot is due when its window has started today, it is not marked done, and
-    either no run was started (cron never fired) or the started run is past
-    the window end (the process died while waiting). Windows whose end is more
-    than `max_late_hours` ago are left alone — nobody wants four stale
-    notifications at once after a day-long outage.
+    A slot is due when its window has started today, it is not marked done and
+    no run for it is alive (`running`, see running_slots): cron never fired, the
+    process died, or sending failed. Catch-up fires in the same second as a
+    window that starts on a ten-minute mark, so a window without a run marker is
+    left to its own cron job for the first CATCH_UP_GRACE_MINUTES.
+
+    Windows that failed MAX_RUN_ATTEMPTS times or whose end is more than
+    `max_late_hours` ago are left alone — nobody wants four stale notifications
+    at once after a day-long outage.
     """
     due = []
     today = now.date()
@@ -438,9 +492,11 @@ def slots_due_for_catch_up(windows: list, state: dict, now: datetime, max_late_h
         if (now - end).total_seconds() > max_late_hours * 3600:
             continue
         marker = get_run_marker(state, today, idx)
-        if marker and marker.get("done"):
+        if idx in running:
             continue
-        if marker and now <= end:
-            continue  # a run is still sleeping out its random delay
+        if marker and (marker.get("done") or marker.get("attempts", 0) >= MAX_RUN_ATTEMPTS):
+            continue
+        if not marker and now < start + timedelta(minutes=CATCH_UP_GRACE_MINUTES):
+            continue
         due.append(idx)
     return due

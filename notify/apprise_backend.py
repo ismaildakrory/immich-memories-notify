@@ -58,13 +58,15 @@ def send_single_notification(
 
     title = notification["title"]
 
-    # Create Apprise instance and add URLs (whitespace-separated for multi-target)
-    ap = apprise.Apprise()
+    # One Apprise instance per URL (whitespace-separated for multi-target), so a
+    # retry only repeats the target that failed
+    targets = []
     for url in apprise_url.split():
-        if url.strip():
-            ap.add(url.strip())
+        ap = apprise.Apprise()
+        if ap.add(url):
+            targets.append(ap)
 
-    if not ap:
+    if not targets:
         logger.error(f"  [{name}] No valid Apprise URLs configured")
         return False
 
@@ -79,17 +81,25 @@ def send_single_notification(
             attach = apprise.AppriseAttachment()
             attach.add(tmp_path)
 
-        success = with_retry(
-            lambda: ap.notify(
-                title=title,
-                body=body,
-                attach=attach,
-            ),
-            max_attempts=retry_config["max_attempts"],
-            delay=retry_config["delay_seconds"],
-            logger=logger,
-        )
-        return success
+        def notify_target(target):
+            # Apprise reports a failed delivery by returning False, not by raising
+            if not target.notify(title=title, body=body, attach=attach):
+                raise RuntimeError("Apprise could not deliver the notification")
+
+        delivered = 0
+        for number, target in enumerate(targets, 1):
+            try:
+                with_retry(
+                    lambda target=target: notify_target(target),
+                    max_attempts=retry_config["max_attempts"],
+                    delay=retry_config["delay_seconds"],
+                    logger=logger,
+                )
+                delivered += 1
+            except Exception as e:
+                logger.error(f"  [{name}] Apprise target {number} of {len(targets)} failed: {e}")
+        # Counts as sent once any target has it: sending again would repeat it there
+        return delivered > 0
 
     except Exception as e:
         logger.error(f"  [{name}] Apprise notification failed: {e}")

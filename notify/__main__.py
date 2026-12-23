@@ -21,6 +21,7 @@ Usage:
 """
 
 import argparse
+import contextlib
 import logging
 import random
 import sys
@@ -31,6 +32,7 @@ import requests
 
 from .config import (
     append_history,
+    engine_lock,
     get_assets_sent_today,
     get_context_last_tried,
     get_context_last_used,
@@ -51,8 +53,10 @@ from .config import (
     mark_slot_sent,
     mark_special_sent_today,
     record_lane,
+    running_slots,
     save_state,
     setup_logging,
+    slot_run_lock,
     slots_due_for_catch_up,
     was_special_sent_today,
 )
@@ -320,13 +324,16 @@ def process_user_window(
                 if not eligible:
                     break
                 selected = select_event_type(eligible)
-                notification = _execute_event(
-                    selected, user=user, config=config, state=state,
-                    target_date=target_date, slot=slot, parsed=parsed,
-                    assets_sent=assets_sent, assets_sent_today=assets_sent_today, top_persons=top_persons,
-                    top_person_ids=top_person_ids, test_mode=test_mode,
-                    logger=logger, click_base=click_base, dry_run=dry_run, policy=policy,
-                )
+                try:
+                    notification = _execute_event(
+                        selected, user=user, config=config, state=state,
+                        target_date=target_date, slot=slot, parsed=parsed,
+                        assets_sent=assets_sent, assets_sent_today=assets_sent_today, top_persons=top_persons,
+                        top_person_ids=top_person_ids, test_mode=test_mode,
+                        logger=logger, click_base=click_base, dry_run=dry_run, policy=policy,
+                    )
+                except Exception as e:
+                    logger.warning(f"  [{name}] {selected} failed, trying another event: {e}")
                 if notification:
                     break
                 eligible.remove(selected)
@@ -349,7 +356,7 @@ def process_user_window(
             )
 
     if not notification or not notification.get("has_content"):
-        logger.info(f"  [{name}] No content available for slot {slot}")
+        logger.warning(f"  [{name}] No content available for slot {slot}, nothing sent")
         return result
 
     if dry_run:
@@ -817,8 +824,8 @@ Examples:
 
 def run_catch_up(args, config: dict, notification_windows: list, state_file: str, target_date: date, logger) -> int:
     """Run any window whose scheduled run never completed today (see slots_due_for_catch_up)."""
-    state = load_state(state_file)
-    due = slots_due_for_catch_up(notification_windows, state, datetime.now())
+    running = running_slots(state_file, range(1, len(notification_windows) + 1))
+    due = slots_due_for_catch_up(notification_windows, load_state(state_file), datetime.now(), running=running)
     if not due:
         logger.debug("Catch-up: nothing due")
         return 0
@@ -831,9 +838,21 @@ def run_catch_up(args, config: dict, notification_windows: list, state_file: str
 
 def run_slot(args, config: dict, slot: int, notification_windows: list, state_file: str, target_date: date, logger,
              use_delay: bool = True) -> int:
-    """Process one window for all enabled users: mark started, wait, process, mark done."""
-    real_run = not (args.test or args.dry_run)
+    """Process one window for all enabled users: mark started, wait, process, mark done.
 
+    Only one real run per window at a time. Test and dry runs take no lock and never save state.
+    """
+    if args.test or args.dry_run:
+        return _run_slot(args, config, slot, notification_windows, state_file, target_date, logger, use_delay, real_run=False)
+    with slot_run_lock(state_file, slot) as acquired:
+        if not acquired and not args.force:
+            logger.info(f"Window {slot} already has a run waiting or sending, skipping (use --force to send anyway)")
+            return 0
+        return _run_slot(args, config, slot, notification_windows, state_file, target_date, logger, use_delay, real_run=True)
+
+
+def _run_slot(args, config: dict, slot: int, notification_windows: list, state_file: str, target_date: date, logger,
+              use_delay: bool, real_run: bool) -> int:
     logger.info("=" * 60)
     logger.info("Immich Memories Notify")
     logger.info("=" * 60)
@@ -850,9 +869,10 @@ def run_slot(args, config: dict, slot: int, notification_windows: list, state_fi
 
     # Record that this run started (before the delay) so --catch-up doesn't double-fire
     if real_run:
-        state = load_state(state_file)
-        mark_run_started(state, target_date, slot)
-        save_state(state_file, state)
+        with engine_lock(state_file):
+            state = load_state(state_file)
+            mark_run_started(state, target_date, slot)
+            save_state(state_file, state)
 
     # Calculate and apply random delay for this window
     if use_delay and not args.dry_run:
@@ -875,17 +895,27 @@ def run_slot(args, config: dict, slot: int, notification_windows: list, state_fi
         else:
             logger.warning(f"No window configured for slot {slot}, sending immediately")
 
+    # Test and dry runs save nothing, so they need no lock
+    with engine_lock(state_file) if real_run else contextlib.nullcontext():
+        return _process_users(args, config, slot, state_file, target_date, logger, real_run)
+
+
+def _process_users(args, config: dict, slot: int, state_file: str, target_date: date, logger, real_run: bool) -> int:
+    """Send this window's notification to every enabled user. A problem with one user never stops the others."""
     # Load state (fresh — another process may have written during the delay)
     state = load_state(state_file)
 
     # One-time migration: tag existing app-generated assets.
     # Version 2 also catches legacy "collage.jpg" uploads, so installs that ran v1 rerun it once.
-    if state.get("tag_backfill_version", 1 if state.get("tag_backfill_done") else 0) < TAG_BACKFILL_VERSION:
+    if real_run and state.get("tag_backfill_version", 1 if state.get("tag_backfill_done") else 0) < TAG_BACKFILL_VERSION:
         logger.info("Running one-time backfill: tagging app-generated assets...")
-        _tag_existing_generated(args.config)
-        state["tag_backfill_done"] = True
-        state["tag_backfill_version"] = TAG_BACKFILL_VERSION
-        save_state(state_file, state)
+        try:
+            _tag_existing_generated(args.config)
+            state["tag_backfill_done"] = True
+            state["tag_backfill_version"] = TAG_BACKFILL_VERSION
+            save_state(state_file, state)
+        except Exception as e:
+            logger.warning(f"Tagging app-generated assets failed, will try again next run: {e}")
 
     # Get enabled users
     users = [u for u in config.get("users", []) if u.get("enabled", True)]
@@ -902,27 +932,34 @@ def run_slot(args, config: dict, slot: int, notification_windows: list, state_fi
     success_count = 0
 
     for user in users:
-        result = process_user_window(
-            user=user,
-            config=config,
-            state=state,
-            target_date=target_date,
-            slot=slot,
-            test_mode=args.test,
-            dry_run=args.dry_run,
-            force=args.force,
-            logger=logger,
-        )
-        if result["success"]:
-            success_count += 1
+        try:
+            result = process_user_window(
+                user=user,
+                config=config,
+                state=state,
+                target_date=target_date,
+                slot=slot,
+                test_mode=args.test,
+                dry_run=args.dry_run,
+                force=args.force,
+                logger=logger,
+            )
+            if result["success"]:
+                success_count += 1
+        except Exception:
+            logger.exception(f"  [{user.get('name')}] Unexpected error")
 
         # Save state after each user
-        if not args.dry_run:
+        if real_run:
             save_state(state_file, state)
 
     if real_run:
-        mark_run_done(state, target_date, slot)
-        save_state(state_file, state)
+        if success_count == len(users):
+            mark_run_done(state, target_date, slot)
+            save_state(state_file, state)
+        else:
+            # Left open: --catch-up runs it again, and users who got theirs are skipped
+            logger.warning(f"Window {slot} did not reach every user, catch-up will retry it")
 
     logger.info("=" * 60)
     logger.info(f"Complete: {success_count}/{len(users)} users successful")

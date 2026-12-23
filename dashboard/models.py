@@ -2,7 +2,7 @@
 
 from typing import Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from notify.defaults import ALL_EVENTS, DEFAULT_SETTINGS
 
@@ -96,8 +96,22 @@ class FullConfig(BaseModel):
 
 
 # Update Models
+class NotificationWindowUpdate(NotificationWindow):
+    """Stricter than reading: a bad time would stop the scheduler, an unknown event would never fire."""
+    start: str = Field(..., pattern=r"^([01]\d|2[0-3]):[0-5]\d$", description="Start time (HH:MM)")
+    end: str = Field(..., pattern=r"^([01]\d|2[0-3]):[0-5]\d$", description="End time (HH:MM)")
+
+    @field_validator("events")
+    @classmethod
+    def _known_events(cls, events):
+        unknown = [e for e in events if e not in ALL_EVENTS]
+        if unknown:
+            raise ValueError(f"unknown events: {', '.join(unknown)}")
+        return events
+
+
 class WindowsUpdate(BaseModel):
-    notification_windows: List[NotificationWindow]
+    notification_windows: List[NotificationWindowUpdate]
 
 
 class MessagesUpdate(BaseModel):

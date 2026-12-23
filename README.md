@@ -277,7 +277,7 @@ PUID=1000                           # Run as this uid/gid inside the container
 PGID=1000                           # (match the owner of config.yaml, .env, state/)
 ```
 
-**Security model:** the dashboard container runs as an unprivileged user and never mounts the Docker socket. The `docker-socket-proxy` service in the compose files exposes only container inspect/exec on `127.0.0.1:2375`, which is all the bundled-ntfy user management needs. If you don't use bundled ntfy you can delete that service and the `DOCKER_HOST` variable.
+**Security model:** the dashboard container runs as an unprivileged user and never mounts the Docker socket. Only the bundled ntfy server needs Docker access (so the dashboard can create ntfy users in it): the `docker-socket-proxy` service on `127.0.0.1:2375` is started when `COMPOSE_PROFILES=bundled-ntfy` is set in `.env`, which `setup.sh` does for you. The proxy limits the Docker API to containers, but that includes creating them, so treat access to that port like root on the host and leave it off if you use your own ntfy server or Apprise.
 
 ## Immich API Key Permissions
 
@@ -289,21 +289,24 @@ When creating an API key in Immich, grant these permissions:
 | `person.read` | Face recognition features |
 | `asset.read` | Asset details and metadata search |
 | `asset.view` | Thumbnail previews in notifications |
+| `asset.statistics` | Counting photos per person, to find your top people |
 | `asset.upload` | Collage upload |
 | `album.read` | Album notifications |
 | `album.create` | Creating the collage album |
 | `albumAsset.create` | Adding collages to the album |
+| `tag.read`, `tag.create`, `tag.asset` | Tagging collages, so they are never sent as memories |
 | `memory.create` | Themed memories: creating the lane |
 | `memory.delete` | Themed memories: removing old lanes |
 
-If you don't use the Collage, Trip Highlights, or Then & Now features, you can skip `asset.upload`, `album.create`, and `albumAsset.create` (all three features upload their composites to albums). If you don't use Themed Memories, you can skip `memory.create` and `memory.delete`. Without `memory.create` a themed notification opens its cover photo instead of a lane; without `memory.delete` old lanes are not removed (a warning is logged on each run).
+If you don't use the Collage, Trip Highlights, or Then & Now features, you can skip `asset.upload`, `album.create`, `albumAsset.create` and the `tag.*` permissions (all three features upload their composites to albums). If you don't use Themed Memories, you can skip `memory.create` and `memory.delete`. Without `memory.create` a themed notification opens its cover photo instead of a lane; without `memory.delete` old lanes are not removed (a warning is logged on each run).
 
 ## Troubleshooting
 
 | Problem | Fix |
 |---------|-----|
 | Clicking notification doesn't open Immich app | Notifications use `immich://` deep links by default (needs Immich app + server 1.136+). If you read notifications on a device without the app, set *Tap opens* to **Web** in Settings → General and `IMMICH_EXTERNAL_URL` in `.env` |
-| No notifications | `docker compose run --rm notify --slot 1 --dry-run --no-delay` to check for memories |
+| No notifications | `docker compose logs dashboard` shows every scheduled run, including failed sends (retried up to 3 times). `docker compose run --rm notify --slot 1 --dry-run --no-delay` checks for memories |
+| `Could not count assets ... 403` in the log | Add the `asset.statistics` permission to the Immich API key |
 | No thumbnails | Run with `--test --force`, look for upload warnings in output |
 | No person photos | Name your people in Immich, ensure photos older than 30 days exist |
 | Already sent today | Use `--force` flag, or delete `state/state.json` |

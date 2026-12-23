@@ -23,6 +23,7 @@ from ..models import (
     UserInfo,
     WindowsUpdate,
 )
+from ..utils.envfile import env_suffix
 from ..utils.filelock import exclusive_lock, read_lock, write_lock
 
 router = APIRouter()
@@ -272,7 +273,7 @@ class RenameUser(BaseModel):
 async def add_user(request: Request, user: NewUser):
     """Add a new user."""
     config_path = get_config_path(request)
-    safe_name = user.name.upper().replace(" ", "_")
+    safe_name = env_suffix(user.name)
 
     try:
         with exclusive_lock(config_path):
@@ -380,7 +381,7 @@ def _resolve_user_api_key(user: dict) -> str:
 
 
 @router.get("/users/{name}/cities")
-async def get_user_cities(request: Request, name: str):
+def get_user_cities(request: Request, name: str):
     """Fetch unique cities from a user's photos in Immich."""
     config_path = get_config_path(request)
 
@@ -422,7 +423,7 @@ async def get_user_cities(request: Request, name: str):
 
 
 @router.get("/users/{name}/albums")
-async def get_user_albums(request: Request, name: str):
+def get_user_albums(request: Request, name: str):
     """Fetch albums from Immich for a user."""
     config_path = get_config_path(request)
 
@@ -504,7 +505,7 @@ async def set_user_notification_service(request: Request, name: str, body: Notif
             if not user:
                 raise HTTPException(status_code=404, detail=f"User '{name}' not found")
 
-            safe_name = name.upper().replace(" ", "_")
+            safe_name = env_suffix(name)
 
             if body.notification_service == "apprise":
                 user["notification_service"] = "apprise"
